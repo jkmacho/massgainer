@@ -80,6 +80,9 @@ body.resting .app{ padding-bottom:calc(var(--nav-h) + var(--rest-h) + 28px + env
 .fi-row span{ color:var(--muted); font-size:14px; min-width:96px; }
 .fi-row b{ flex:1; font-variant-numeric:tabular-nums; }
 .fi-row .btn-text{ min-height:32px; padding:0; }
+.fi-row small{ min-width:36px; text-align:right; font-variant-numeric:tabular-nums; }
+.fi-trend{ background:var(--surface-2); border:1px solid var(--line); border-radius:10px; padding:8px 12px; margin:8px 0; }
+.fi-trend p{ margin:4px 0; }
 .who-pick .sess-t b{ font-size:20px; }
 h1{ font-family:var(--display); font-weight:700; font-size:38px; line-height:1; letter-spacing:.005em; text-transform:uppercase; }
 .meta{ color:var(--muted); font-size:14.5px; }
@@ -397,7 +400,7 @@ label.sub{ font-weight:700; }
    Las 4 fases y las 5 semanas de pruebas se repiten cada temporada con las mismas fechas.
    La primera es la 2026-27; sus pruebas conservan los id de siempre (oct, nov…) */
 /* Versión de la app: tiene que ser igual que VERSION en sw.js */
-const APP_VERSION = 'v18';
+const APP_VERSION = 'v19';
 const SEASON0 = 2026;
 const PHASE_TPL = [
   { n:1, name:'Técnica y base',   start:'10-01', end:'11-22', reps:'2-3 × 10-15 reps' },
@@ -2032,10 +2035,12 @@ async function savePhotoAction(file){
 }
 async function addMedidaAction(){
   const g = id => (document.getElementById(id) || {}).value;
-  const date = g('fi-date') || todayISO(), h = num(g('fi-h')), w = num(g('fi-w'));
-  if (h == null && w == null) { toast('Escribe la altura, el peso o los dos'); return; }
-  if ((h != null && (h < 50 || h > 250)) || (w != null && (w < 10 || w > 300))) { toast('Revisa los números: altura en cm y peso en kg'); return; }
-  const m = { date }; if (h != null) m.h = h; if (w != null) m.w = w;
+  const date = g('fi-date') || todayISO(), h = num(g('fi-h')), w = num(g('fi-w')), c = num(g('fi-c'));
+  if (h == null && w == null && c == null) { toast(isEric() ? 'Escribe la altura, el peso o los dos' : 'Escribe el peso, la cintura o los dos'); return; }
+  if ((h != null && (h < 50 || h > 250)) || (w != null && (w < 10 || w > 300)) || (c != null && (c < 30 || c > 250))) { toast('Revisa los números: altura y cintura en cm, peso en kg'); return; }
+  /* Si ese día ya había medidas, se completan (apuntar solo la cintura no borra el peso) */
+  const m = Object.assign({}, S.ficha.medidas.find(x => x.date === date) || {}, { date });
+  if (h != null) m.h = h; if (w != null) m.w = w; if (c != null) m.c = c;
   const medidas = S.ficha.medidas.filter(x => x.date !== date).concat([m]);
   try { await store.saveFicha(Object.assign({}, S.ficha, { medidas })); toast('Medida apuntada'); }
   catch (e) { toast('No se ha guardado: ' + ((e && e.message) || 'inténtalo de nuevo')); }
@@ -2045,29 +2050,86 @@ async function delMedidaAction(date){
   try { await store.saveFicha(Object.assign({}, S.ficha, { medidas: S.ficha.medidas.filter(x => x.date !== date) })); } catch (e) {}
   render();
 }
+/* ---------- Peso y cintura de los adultos: medias semanales y ritmo ---------- */
+const r1 = x => fmtNum(Math.round(x * 10) / 10);
+/* Medias por semana (de lunes a domingo) de una medida, de la más antigua a la más reciente */
+function weeklyAvg(med, k){
+  const m = new Map();
+  for (const x of med) if (x[k] != null) { const wk = weekStart(x.date), a = m.get(wk) || { wk, sum:0, n:0 }; a.sum += x[k]; a.n++; m.set(wk, a); }
+  return Array.from(m.values()).sort((a, b) => a.wk < b.wk ? -1 : 1).map(a => ({ wk:a.wk, avg:a.sum / a.n, n:a.n }));
+}
+/* Ritmo de los últimos días: recta por mínimos cuadrados, en unidades por semana. Hacen falta minN medidas y 2 semanas */
+function trendOf(med, k, days, minN){
+  const from = addDays(todayISO(), -days), pts = med.filter(x => x[k] != null && x.date >= from);
+  if (pts.length < minN) return null;
+  const t0 = parseISO(pts[0].date).getTime(), xs = pts.map(p => (parseISO(p.date).getTime() - t0) / (7 * 864e5)), ys = pts.map(p => p[k]);
+  if (xs[xs.length - 1] < 2) return null;
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+  let sxy = 0, sxx = 0; xs.forEach((x, i) => { sxy += (x - mx) * (ys[i] - my); sxx += (x - mx) * (x - mx); });
+  return { perWeek: sxx ? sxy / sxx : 0, avg: my };
+}
+/* Lectura del peso y la cintura de las últimas 4 semanas (pautas generales) */
+function pesoAvisos(med){
+  const tw = trendOf(med, 'w', 28, 4), tc = trendOf(med, 'c', 42, 2), out = [];
+  const cm4 = tc ? tc.perWeek * 4 : null, cTxt = cm4 == null ? '' : Math.abs(cm4) < 0.5 ? 'la cintura, igual' : 'la cintura, ' + (cm4 > 0 ? '+' : '−') + r1(Math.abs(cm4)) + ' cm en 4 semanas';
+  if (tw) {
+    const pct = tw.perWeek / tw.avg * 100, kg = r1(Math.abs(tw.perWeek)), flat = Math.abs(tw.perWeek) < 0.15;
+    if (flat) out.push('<b>Peso estable</b> en las últimas 4 semanas: estás en mantenimiento' + (cTxt ? '; ' + cTxt : '') + '.');
+    else if (tw.perWeek < 0) out.push('<b>Bajando ' + kg + ' kg por semana</b> (' + r1(-pct) + ' %)' + (cTxt ? '; ' + cTxt : '') + '. ' +
+      (pct < -1 ? 'Es rápido: por encima del 1 % semanal se suele perder músculo. Vigila que la fuerza no baje y come suficiente proteína.'
+        : pct < -0.75 ? 'Algo rápido: si la fuerza empieza a bajar, come un poco más.'
+        : pct > -0.3 ? 'Despacio pero en la buena dirección.' : 'Buen ritmo para perder grasa conservando el músculo.'));
+    else out.push('<b>Subiendo ' + kg + ' kg por semana</b>' + (cTxt ? '; ' + cTxt : '') + '.');
+    if (cm4 != null && cm4 <= -0.5 && tw.perWeek > -0.15) out.push('Peso igual y cintura bajando: estás cambiando grasa por músculo.');
+    else if (cm4 != null && cm4 >= 0.5 && tw.perWeek >= -0.15) out.push('La cintura sube: probablemente comes por encima de mantenimiento.');
+  } else if (cTxt) out.push('En las últimas semanas, ' + cTxt + '.');
+  return out.length ? '<div class="fi-trend small">' + out.map(t => '<p>' + t + '</p>').join('') + '</div>' : '';
+}
+/* Tabla de las últimas 8 semanas: media de peso y de cintura y cambio con la semana anterior */
+function pesoSemanas(med){
+  const ww = weeklyAvg(med, 'w'), wc = weeklyAvg(med, 'c'), byW = new Map(ww.map(x => [x.wk, x])), byC = new Map(wc.map(x => [x.wk, x]));
+  const weeks = Array.from(new Set(ww.map(x => x.wk).concat(wc.map(x => x.wk)))).sort().reverse().slice(0, 8);
+  if (weeks.length < 2) return '';
+  const rows = weeks.map(wk => {
+    const w = byW.get(wk), c = byC.get(wk), pw = ww.filter(x => x.wk < wk).pop();
+    const d = w && pw ? w.avg - pw.avg : null;
+    return '<li class="fi-row"><span>Sem. ' + esc(fmtDate(wk)) + '</span><b>' + esc([w ? r1(w.avg) + ' kg' : '', c ? r1(c.avg) + ' cm' : ''].filter(Boolean).join(' · ')) + '</b>' +
+      '<small class="muted">' + (d == null ? '' : (d > 0.05 ? '+' : d < -0.05 ? '−' : '') + r1(Math.abs(d))) + '</small></li>';
+  }).join('');
+  return '<p class="small muted" style="margin:6px 0 2px">Media de cada semana (y cambio de peso con la anterior)</p><ul class="fi-list">' + rows + '</ul>';
+}
 function viewPerfil(){
-  const f = S.ficha, name = profileName(), med = f.medidas.slice().reverse();
+  const f = S.ficha, name = profileName(), med = f.medidas.slice().reverse(), adult = !isEric();
   const lastOf = k => med.find(x => x[k] != null) || null;
-  const lh = lastOf('h'), lw = lastOf('w');
+  const lh = lastOf('h'), lw = lastOf('w'), lc = lastOf('c');
   const series = k => f.medidas.filter(x => x[k] != null).map(x => ({ date: x.date, y: x[k], label: fmtNum(x[k]) }));
-  const hs = series('h'), wsr = series('w');
+  const hs = series('h'), cs = series('c');
+  /* Con muchas pesadas, la gráfica de los adultos va con la media semanal de los últimos 6 meses */
+  const weekly = adult && series('w').length > 20, from6 = weekStart(addDays(todayISO(), -182));
+  const wsr = weekly ? weeklyAvg(f.medidas, 'w').filter(x => x.wk >= from6).map(x => ({ date: x.wk, y: Math.round(x.avg * 10) / 10, label: r1(x.avg) })) : series('w');
   const rows = med.slice(0, 6).map(m => '<li class="fi-row"><span>' + esc(fmtDate(m.date)) + ' ' + m.date.slice(0, 4) + '</span><b>' +
-    esc([m.h != null ? fmtNum(m.h) + ' cm' : '', m.w != null ? fmtNum(m.w) + ' kg' : ''].filter(Boolean).join(' · ')) + '</b><button class="btn-text muted" data-act="fi-del" data-v="' + esc(m.date) + '">Quitar</button></li>').join('');
+    esc([m.h != null ? fmtNum(m.h) + ' cm' : '', m.w != null ? fmtNum(m.w) + ' kg' : '', m.c != null ? 'cintura ' + fmtNum(m.c) + ' cm' : ''].filter(Boolean).join(' · ')) + '</b><button class="btn-text muted" data-act="fi-del" data-v="' + esc(m.date) + '">Quitar</button></li>').join('');
+  const inputs = adult
+    ? '<label>Peso (kg)<input type="text" inputmode="decimal" id="fi-w" data-key="fi-w" placeholder="' + (lw ? fmtNum(lw.w) : '') + '"></label>' +
+      '<label>Cintura (cm)<input type="text" inputmode="decimal" id="fi-c" data-key="fi-c" placeholder="' + (lc ? fmtNum(lc.c) : '') + '"></label>'
+    : '<label>Altura (cm)<input type="text" inputmode="decimal" id="fi-h" data-key="fi-h" placeholder="' + (lh ? fmtNum(lh.h) : '') + '"></label>' +
+      '<label>Peso (kg)<input type="text" inputmode="decimal" id="fi-w" data-key="fi-w" placeholder="' + (lw ? fmtNum(lw.w) : '') + '"></label>';
   return '<h2 class="section-title">Ficha de ' + esc(name) + '</h2><section class="card">' +
     '<div class="row">' + avatar(f.photo, name[0]) + '<div style="display:flex;flex-direction:column;gap:2px;min-width:0"><b>' + esc(name) + '</b>' +
-      '<span class="small muted">' + esc([lh ? fmtNum(lh.h) + ' cm' : '', lw ? fmtNum(lw.w) + ' kg' : ''].filter(Boolean).join(' · ') || 'Sin medidas todavía') + '</span>' +
+      '<span class="small muted">' + esc([!adult && lh ? fmtNum(lh.h) + ' cm' : '', lw ? fmtNum(lw.w) + ' kg' : '', adult && lc ? 'cintura ' + fmtNum(lc.c) + ' cm' : ''].filter(Boolean).join(' · ') || 'Sin medidas todavía') + '</span>' +
       '<div class="row"><button class="btn-text" data-act="fi-photo">' + (f.photo ? 'Cambiar foto' : 'Poner foto') + '</button>' + (f.photo ? '<button class="btn-text muted" data-act="fi-photo-del">Quitar</button>' : '') + '</div></div></div>' +
     '<input type="file" id="fi-file" accept="image/*" data-act="fi-file" hidden>' +
     '<label>Mes de nacimiento <span class="muted">(para los avisos según la edad)</span><input type="month" data-key="fi-nac" data-act="fi-nac" max="' + todayISO().slice(0, 7) + '" value="' + esc(f.nac || '') + '" style="display:block;width:100%;margin-top:4px"></label>' +
     fichaAvisos(f) +
-    '<div class="egrid"><label>Fecha<input type="date" id="fi-date" data-key="fi-date" value="' + todayISO() + '"></label>' +
-      '<label>Altura (cm)<input type="text" inputmode="decimal" id="fi-h" data-key="fi-h" placeholder="' + (lh ? fmtNum(lh.h) : '') + '"></label>' +
-      '<label>Peso (kg)<input type="text" inputmode="decimal" id="fi-w" data-key="fi-w" placeholder="' + (lw ? fmtNum(lw.w) : '') + '"></label></div>' +
+    '<div class="egrid"><label>Fecha<input type="date" id="fi-date" data-key="fi-date" value="' + todayISO() + '"></label>' + inputs + '</div>' +
     '<button class="btn-soft" data-act="fi-add">Apuntar medida</button>' +
+    (adult ? '<p class="small muted">Pésate por la mañana, en ayunas y tras ir al baño: lo que cuenta es la media de la semana. La cintura, una vez por semana a la altura del ombligo.</p>' : '') +
     (rows ? '<ul class="fi-list">' + rows + '</ul>' : '') +
-    (wsr.length > 1 ? '<div class="chart-wrap">' + chart(wsr, 'kg', 'Evolución del peso') + '</div>' : '') +
-    (hs.length > 1 ? '<div class="chart-wrap">' + chart(hs, 'cm', 'Evolución de la altura') + '</div>' : '') +
-    '<p class="small muted">Se guarda solo en este móvil y entra en la copia de seguridad.' + (isEric() ? ' Para valorar el crecimiento, el pediatra con sus curvas.' : '') + '</p>' +
+    (adult ? pesoAvisos(f.medidas) + pesoSemanas(f.medidas) : '') +
+    (wsr.length > 1 ? (weekly ? '<p class="small muted" style="margin:6px 0 0">Peso: media semanal, últimos 6 meses</p>' : '') + '<div class="chart-wrap">' + chart(wsr, 'kg', weekly ? 'Media semanal del peso' : 'Evolución del peso') + '</div>' : '') +
+    (adult && cs.length > 1 ? '<div class="chart-wrap">' + chart(cs, 'cm', 'Evolución de la cintura') + '</div>' : '') +
+    (!adult && hs.length > 1 ? '<div class="chart-wrap">' + chart(hs, 'cm', 'Evolución de la altura') + '</div>' : '') +
+    '<p class="small muted">Entra en la copia de seguridad' + (store.fb ? ' y se guarda en la nube.' : ' y se guarda solo en este móvil.') + (isEric() ? ' Para valorar el crecimiento, el pediatra con sus curvas.' : ' Son pautas generales; para un plan a medida, un nutricionista.') + '</p>' +
   '</section>';
 }
 
