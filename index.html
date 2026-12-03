@@ -400,7 +400,7 @@ label.sub{ font-weight:700; }
    Las 4 fases y las 5 semanas de pruebas se repiten cada temporada con las mismas fechas.
    La primera es la 2026-27; sus pruebas conservan los id de siempre (oct, nov…) */
 /* Versión de la app: tiene que ser igual que VERSION en sw.js */
-const APP_VERSION = 'v20';
+const APP_VERSION = 'v21';
 const SEASON0 = 2026;
 const PHASE_TPL = [
   { n:1, name:'Técnica y base',   start:'10-01', end:'11-22', reps:'2-3 × 10-15 reps' },
@@ -457,9 +457,7 @@ const DEFAULT_TEMPLATES = {
     { id:'flex_barra', name:'Flexiones inclinadas en la barra', kind:'reps', sets:3, min:8, max:12, weight:0, step:0, note:'Con 3 × 12, bajar la barra un agujero' },
     { id:'remo_polea', name:'Remo sentado en polea baja', kind:'reps', sets:3, min:10, max:12, weight:null, step:1, note:'Hombros atrás al final' },
     { id:'puente', name:'Puente de glúteo', kind:'reps', sets:2, min:12, max:15, weight:0, step:1, note:'' },
-    { id:'granjero', name:'Paseo del granjero', kind:'time', sets:2, min:30, max:30, weight:7, step:1, note:'Kg por mano' },
-    { id:'plancha_lat', name:'Plancha lateral', kind:'time', sets:2, min:20, max:30, weight:0, step:0, note:'Segundos por lado' },
-    { id:'curl', name:'Curl de bíceps', kind:'reps', sets:2, min:10, max:12, weight:3, step:1, note:'Si sobra tiempo' }
+    { id:'plancha_lat', name:'Plancha lateral', kind:'time', sets:2, min:20, max:30, weight:0, step:0, note:'Segundos por lado' }
   ],
   L: [
     { id:'comba', name:'Comba', kind:'time', sets:2, min:60, max:60, weight:0, step:0, note:'Calentamiento, a ritmo suave' },
@@ -1746,6 +1744,14 @@ function viewTrain(){
   let restNote = '';
   if (!d.startedAt && lastS && lastS.date === t) restNote = '<p class="notice warn">Hoy ya ha entrenado. Si hace algo más, mejor la Libre con poco peso: comba, core o movilidad.</p>';
   else if (!d.startedAt && lastS && lastS.date === addDays(t, -1)) restNote = '<p class="notice warn">Ayer ya entrenó. Si hoy entrena, mejor la Libre con poco peso o solo core y comba, y dejar A y B para mañana.</p>';
+  /* v21: parón (Eric 2 sesiones/semana: desde 5 días; adultos 3/semana: desde 4) y misma sesión que la última vez */
+  if (!d.startedAt && !staleDraft(d) && lastS && lastS.date < t) {
+    const gap = Math.round((parseISO(t) - parseISO(lastS.date)) / 864e5);
+    if (gap >= (isEric() ? 5 : 4)) restNote += '<p class="notice">Han pasado ' + gap + ' días desde la última sesión (' + esc(lastS.session) + ', ' + fmtDate(lastS.date) + '). ¡Toca volver!</p>';
+    const lastAB = sortedDesc().find(x => x.session === 'A' || x.session === 'B');
+    if ((k === 'A' || k === 'B') && lastAB && lastAB.session === k && nk !== k)
+      restNote += '<p class="notice warn">La última vez (' + fmtDate(lastAB.date) + ') también fue la ' + k + '. Toca la ' + nk + '.<button class="btn-text" data-act="session" data-v="' + nk + '">Ir a la ' + nk + '</button></p>';
+  }
   const anyDone = d.items.some(it => it.done.some(Boolean));
   const addBox = '<div class="row"><button class="btn-soft" data-act="pk-open" data-v="train">+ Añadir ejercicio</button>' +
       (k === 'L' && d.items.length && !anyDone ? '<button class="btn-text muted" data-act="clear-free">Vaciar y elegir yo los ejercicios</button>' : '') + '</div>';
