@@ -1252,7 +1252,15 @@ function pickResults(){
   const p = S.pick, have = new Set(pickIds()), q = norm(p.q.trim());
   const pool = Array.from(LIB.values()).filter(e => !p.eq || e.eq === p.eq);
   let main = [], also = [], title = '';
-  if (q) { main = pool.filter(e => norm(e.name).includes(q) || e.m.some(m => norm(MNAME[m]).includes(q))); title = 'Resultados'; }
+  if (q) {
+    /* v20: varias palabras (curl polea), cada una en el nombre, los músculos o el material */
+    const words = q.split(/\s+/).filter(Boolean);
+    const hay = e => norm([e.name, ...e.m.map(m => MNAME[m]), ...(e.s || []).map(m => MNAME[m]), EQNAME[e.eq]].join(' '));
+    main = pool.filter(e => { const h = hay(e); return words.every(w => h.includes(w)); });
+    main.sort((a, b) => (norm(b.name).includes(q) ? 1 : 0) - (norm(a.name).includes(q) ? 1 : 0) || byName(a, b));
+    title = 'Resultados de "' + p.q.trim() + '"';
+    if (!main.length) return '<p class="lab">' + esc(title) + ' · 0</p><p class="small muted">No hay ninguno' + (p.eq ? ' con el material ' + esc(EQNAME[p.eq]) + '. <button class="btn-text" data-act="pk-eq" data-keepq="1" data-v="' + esc(p.eq) + '">Quitar el filtro</button>' : '. Prueba con otra palabra: press, remo, polea…') + '</p>';
+  }
   else if (p.ctx === 'swap' && !p.m) {
     main = similarTo(p.from).filter(e => !p.eq || e.eq === p.eq); title = 'Parecidos';
     if (!main.length) return '<p class="small muted pk-hint">Toca un músculo en la figura o busca por nombre.</p>';
@@ -1260,7 +1268,7 @@ function pickResults(){
   else if (p.m) { main = pool.filter(e => e.m.includes(p.m)); also = pool.filter(e => !e.m.includes(p.m) && e.s.includes(p.m)); title = MNAME[p.m]; }
   else if (p.eq) { main = pool; title = EQNAME[p.eq]; }
   else return '<p class="small muted pk-hint">Toca un músculo en la figura, elige un grupo o busca por nombre.</p>';
-  if (title !== 'Parecidos') main.sort(byName);
+  if (title !== 'Parecidos' && !q) main.sort(byName);
   also.sort(byName);
   const row = e => '<li class="pk-row"><button class="pk-info" data-act="fx-open" data-v="' + esc(e.id) + '">' + thumb(e.id, 'pk-img', true) +
     '<span class="pk-txt"><b>' + esc(e.name) + '</b><small>' + esc([muscleText(e.m), EQNAME[e.eq]].filter(Boolean).join(' · ')) + '</small></span></button>' +
@@ -1281,10 +1289,12 @@ function viewPicker(){
     (swap ? '<div class="chips" role="group" aria-label="Cuánto dura el cambio">' + pills([['0', 'Solo hoy'], ['1', 'Para siempre']], 'pk-forever', p.forever ? '1' : '0') + '</div>' : '') +
     '<p class="small muted">' + where + ' Toca un ejercicio para ver cómo se hace.</p>' +
     '<input type="search" class="pk-q" data-key="pk-q" data-act="pk-q" value="' + esc(p.q) + '" placeholder="Buscar: curl, sentadilla, polea…" aria-label="Buscar ejercicio" autocomplete="off" enterkeyhint="search">' +
-    bodyMaps(m => p.m === m ? 'on' : '', true) +
+    /* v20: al escribir, los resultados salen justo debajo del buscador y se esconden la figura y los grupos */
+    '<div id="pk-results-q" class="pk-results">' + (p.q.trim() ? pickResults() : '') + '</div>' +
+    '<div id="pk-filters"' + (p.q.trim() ? ' hidden' : '') + '>' + bodyMaps(m => p.m === m ? 'on' : '', true) +
     '<div class="chips" role="group" aria-label="Músculo">' + pills(MUSCLES, 'pk-m', p.m) + '</div>' +
     '<div class="chips" role="group" aria-label="Material"><span class="lab">Material</span>' + pills(EQUIP, 'pk-eq', p.eq) + '</div>' +
-    '<div id="pk-results" class="pk-results">' + pickResults() + '</div>' +
+    '<div id="pk-results" class="pk-results">' + (p.q.trim() ? '' : pickResults()) + '</div></div>' +
     (p.ctx === 'plan' ? '<button class="btn-soft" data-act="e-add">Crear uno a mano</button>' : '') +
   '</div></div>';
 }
@@ -1345,6 +1355,17 @@ const isEmpty = v => String(v == null ? '' : v).trim() === '';
 function setSetW(it, s, val){
   it.setW[s] = val;
   for (let j = s + 1; j < it.reps.length; j++) if (!it.done[j] && isEmpty(it.reps[j])) it.setW[j] = val;
+}
+/* v20: las reps escritas se copian a las series siguientes sin hacer que estén vacías o que ya eran copia (como el peso).
+   Sin redibujar, para no perder el foco: se cambian los campos a mano */
+function setReps(it, i, s, val){
+  if (!Array.isArray(it.repAuto)) it.repAuto = it.reps.map(() => false);
+  it.reps[s] = val; it.repAuto[s] = false;
+  for (let j = s + 1; j < it.reps.length; j++) {
+    if (it.done[j] || !(isEmpty(it.reps[j]) || it.repAuto[j])) continue;
+    it.reps[j] = val; it.repAuto[j] = !isEmpty(val);
+    const el = document.getElementById('r-' + S.active + '-' + i + '-' + j); if (el) el.value = val;
+  }
 }
 const showWeight = it => it.step > 0 || it.setW.some(w => (num(w) || 0) > 0);
 function prevSet(last, s){
@@ -2642,7 +2663,7 @@ function onClick(act, ds){
     }
     case 'pk-m': case 'pk-eq': {
       const p = S.pick, f = act === 'pk-m' ? 'm' : 'eq';
-      p[f] = p[f] === ds.v ? null : ds.v; p.q = '';
+      p[f] = p[f] === ds.v ? null : ds.v; if (!ds.keepq) p.q = '';
       if (p.ctx !== 'swap') LS.set('pickFilter', { m: p.m, eq: p.eq });
       render();
       if (act === 'pk-m' && p.m) { const r = document.getElementById('pk-results'); if (r && r.scrollIntoView) r.scrollIntoView({ block:'start', behavior:'smooth' }); }
@@ -2743,7 +2764,7 @@ function markEditDirty(ed){
 }
 function onField(act, ds, val){
   switch (act) {
-    case 'rep': curItem(ds.i).reps[Number(ds.s)] = val; S.confirmOdd = null; saveDraftsSoon(); break;
+    case 'rep': setReps(curItem(ds.i), Number(ds.i), Number(ds.s), val); S.confirmOdd = null; saveDraftsSoon(); break;
     case 'setw': curItem(ds.i).setW[Number(ds.s)] = val; S.confirmOdd = null; saveDraftsSoon(); break;
     case 'hole': curItem(ds.i).hole = val; saveDraftsSoon(); break;
     case 'date': curDraft().date = val; saveDraftsSoon(); break;
@@ -2755,7 +2776,11 @@ function onField(act, ds, val){
     case 'testnote': testDraft(S.cp).notes[ds.t] = val; break;
     case 'testdate': testDraft(S.cp).date = val; break;
     case 'gear': S.gearDraft[ds.v] = val; break;
-    case 'pk-q': { S.pick.q = val; const r = document.getElementById('pk-results'); if (r) r.innerHTML = pickResults(); break; }
+    case 'pk-q': {
+      S.pick.q = val; const on = !!val.trim(), rq = document.getElementById('pk-results-q'), r = document.getElementById('pk-results'), f = document.getElementById('pk-filters');
+      if (rq) rq.innerHTML = on ? pickResults() : ''; if (r) r.innerHTML = on ? '' : pickResults(); if (f) f.hidden = on;
+      break;
+    }
     case 'prog-ex': S.progEx = val; render(); break;
     case 'e-name': case 'e-sets': case 'e-min': case 'e-max': case 'e-step': case 'e-note': case 'e-kind': case 'e-rest': {
       const ed = ensureEdit(), e = ed.tpl[ed.key][Number(ds.i)];
