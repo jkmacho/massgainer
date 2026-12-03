@@ -400,7 +400,7 @@ label.sub{ font-weight:700; }
    Las 4 fases y las 5 semanas de pruebas se repiten cada temporada con las mismas fechas.
    La primera es la 2026-27; sus pruebas conservan los id de siempre (oct, nov…) */
 /* Versión de la app: tiene que ser igual que VERSION en sw.js */
-const APP_VERSION = 'v19';
+const APP_VERSION = 'v20';
 const SEASON0 = 2026;
 const PHASE_TPL = [
   { n:1, name:'Técnica y base',   start:'10-01', end:'11-22', reps:'2-3 × 10-15 reps' },
@@ -755,7 +755,8 @@ const S = {
 };
 function restoreDrafts(){
   const d = LS.get('drafts', {}); const t = todayISO();
-  for (const k of Object.keys(d || {})) { if (d[k] && d[k].created === t) S.drafts[k] = d[k]; }
+  /* v20: un borrador de otro día con series apuntadas no se tira: sale como "sin guardar" hasta que se guarde o se descarte */
+  for (const k of Object.keys(d || {})) { if (d[k] && (d[k].created === t || draftHasWork(d[k]))) S.drafts[k] = d[k]; }
 }
 
 /* ---------- Almacenamiento: db de Claude o, si no hay, este navegador ---------- */
@@ -919,6 +920,8 @@ function computeRecords(){
 const setWeights = it => (it.sets || []).map((_, s) => Array.isArray(it.weights) && it.weights[s] !== undefined ? it.weights[s] : it.weight);
 const mixedW = it => Array.isArray(it.weights) && it.weights.some(w => w !== it.weights[0]);
 const minW = it => Math.min(...setWeights(it).filter(w => w != null));
+/* v20: pesos que solo suben (60 → 65 → 65): la primera serie fue de aproximación, no una bajada */
+const rampUp = it => { const ws = setWeights(it).filter(w => w != null); return ws.length > 1 && ws.every((w, j) => !j || w >= ws[j - 1]) && ws[0] < ws[ws.length - 1]; };
 const topAtW = it => { const ws = setWeights(it); return Math.max(0, ...(it.sets || []).filter((_, s) => ws[s] === it.weight)); };
 function entryText(it){
   const u = it.kind === 'time' ? ' s' : ' reps';
@@ -1002,6 +1005,10 @@ function suggest(it, last){
     return { text:'Cambió del agujero ' + fmtNum(last.item.hole) + ' al ' + fmtNum(num(it.hole)) + ': es normal hacer menos reps. Desde aquí, vuelve a subir hasta ' + it.n + ' × ' + it.max, weight:null };
   if (it.id === 'saltos_cajon') return { text:'Calidad antes que cantidad: saltos limpios y caída suave', weight:null };
   const L = last.item, w = L.weight, sets = L.sets || [];
+  if (mixedW(L) && rampUp(L)) {
+    if ((L.effort || 'justo') === 'duro') return { text:'La última vez subió a ' + fmtW(w) + ' y le costó. Repite: ' + fmtW(w) + ' en las series que salgan limpias', weight: w };
+    return { text:'La última vez subió a ' + fmtW(w) + ' a mitad. Hoy ' + fmtW(w) + ' en todas las series', weight: w };
+  }
   if (mixedW(L)) {
     const lo = minW(L);
     if ((L.effort || 'justo') === 'duro') return { text:'La última vez bajó a ' + fmtW(lo) + '. Hoy todas las series con ' + fmtW(lo), weight: lo };
@@ -1350,6 +1357,8 @@ function draftProgress(d){
   for (const it of d.items) if (!it.skip) { total += it.reps.length; done += it.done.filter(Boolean).length; }
   return { done, total };
 }
+const draftHasWork = d => (d.items || []).some(it => (it.done || []).some(Boolean) || (it.reps || []).some(v => !isEmpty(v)));
+const staleDraft = d => !!d && !!d.created && d.created !== todayISO();
 const startedKey = () => KEYS.find(k => S.drafts[k] && S.drafts[k].startedAt) || null;
 function clockText(ms){
   const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
@@ -1683,7 +1692,9 @@ function viewTrain(){
     const st = S.drafts[x] && S.drafts[x].startedAt ? '<small>A medias</small>' : (x === nk ? '<small class="today">Toca hoy</small>' : (x === 'L' ? '<small>Otro día</small>' : '<small></small>'));
     return '<button class="sess" data-act="session" data-v="' + x + '" aria-pressed="' + (x === k) + '"><span class="sess-k">' + x + '</span><span class="sess-t"><b>' + SESSION_SUB[x] + '</b>' + st + '</span></button>';
   }).join('');
-  const status = d.startedAt
+  const status = staleDraft(d)
+    ? '<p class="notice warn">Esta sesión es del ' + fmtDate(d.date || d.created) + ' y no se guardó (' + pr.done + ' de ' + pr.total + ' series). Revísala y pulsa "Terminar y guardar": se guarda con su fecha. Si no vale, descártala.</p>'
+    : d.startedAt
     ? '<div class="status"><span class="clock">' + ICON.clock + '<span id="elapsed">' + clockText(Date.now() - d.startedAt) + '</span></span><span></span><span class="count">' + pr.done + ' de ' + pr.total + ' series</span><div class="bar"><i style="width:' + (pr.total ? Math.round(pr.done / pr.total * 100) : 0) + '%"></i></div></div>'
     : '<p class="status idle">Marca ✓ en cada serie al terminarla. El descanso empieza solo.</p>';
   const ownRest = d.items.some(it => it.rest && it.rest !== S.restSec);
@@ -1692,6 +1703,7 @@ function viewTrain(){
   const items = d.items.map((it, i) => viewEx(it, i, k)).join('');
   const finish = '<section class="card"><label class="lab" for="d-date">Fecha</label><input id="d-date" type="date" data-key="d-date" data-act="date" value="' + esc(d.date) + '">' +
     '<label class="lab" for="d-note">Notas de hoy</label><textarea id="d-note" rows="2" data-key="d-note" data-act="note" placeholder="Cómo estaba, si le molestó algo, qué le gustó…">' + esc(d.note) + '</textarea></section>' +
+    (S.confirmOdd ? '<p class="notice warn">¿Seguro? Parece un error: ' + esc(S.confirmOdd.split('|').join(' · ')) + '. Corrígelo o pulsa otra vez "Terminar y guardar".</p>' : '') +
     '<button class="btn-primary" data-act="save"' + (S.saving ? ' disabled' : '') + '>' + (S.saving ? 'Guardando…' : 'Terminar y guardar') + '</button>' +
     '<button class="btn-text ' + (S.confirmDiscard ? 'danger' : 'muted') + '" data-act="discard">' + (S.confirmDiscard ? 'Pulsa otra vez para borrar lo apuntado hoy' : 'Descartar esta sesión') + '</button>';
   // Aviso suave si se entrena dos días seguidos
@@ -1839,7 +1851,7 @@ function viewProgress(){
   const pts = seriesFor(S.progEx), opt = opts.find(o => o.id === S.progEx);
   const weighted = pts.some(p => p.w > 0), kind = pts.length ? pts[pts.length - 1].kind : 'reps';
   const unit = weighted ? 'kg' : (kind === 'time' ? 's' : 'reps');
-  const data = pts.map(p => ({ date:p.date, y: weighted ? p.w : p.top, label: p.sets.map(fmtNum).join('/') + (weighted && mixedW(p.item) ? ' ↓' + fmtNum(minW(p.item)) : '') }));
+  const data = pts.map(p => ({ date:p.date, y: weighted ? p.w : p.top, label: p.sets.map(fmtNum).join('/') + (weighted && mixedW(p.item) ? (rampUp(p.item) ? ' desde ' : ' ↓') + fmtNum(minW(p.item)) : '') }));
   const first = data[0], last = data[data.length - 1];
   let big;
   if (data.length < 2) big = 'Primera sesión apuntada: ' + fmtNum(last.y) + ' ' + unit + '.';
@@ -2303,8 +2315,31 @@ function toast(msg){
 }
 
 /* ---------- Acciones ---------- */
+/* v20: valores que parecen un error al escribir (440 s en vez de 40): muy por encima del rango y del mejor registro */
+function oddValues(d){
+  const out = [];
+  for (const it of d.items) {
+    if (it.skip) continue;
+    let bestR = 0, bestW = 0;
+    for (const ss of S.sessions) for (const x of (ss.items || [])) if (x.id === it.id) {
+      for (const r of (x.sets || [])) if (r > bestR) bestR = r;
+      for (const w of setWeights(x)) if (w > bestW) bestW = w;
+    }
+    const time = it.kind === 'time', u = time ? ' s' : ' reps';
+    const limR = Math.max((Number(it.max) || 0) * (time ? 3 : 2), bestR * 1.5 + (time ? 15 : 3));
+    it.reps.forEach((v, j) => {
+      const r = num(v), w = num(it.setW[j]);
+      if (r != null && limR > 0 && r > limR) out.push(it.name + ': ' + fmtNum(r) + u);
+      if (r != null && w != null && bestW > 0 && w > Math.max(bestW * 1.5, bestW + 10)) out.push(it.name + ': ' + fmtNum(w) + ' kg');
+    });
+  }
+  return [...new Set(out)];
+}
 async function saveSession(){
   const d = curDraft(), items = [];
+  const odd = oddValues(d), sig = odd.join('|');
+  if (odd.length && S.confirmOdd !== sig) { S.confirmOdd = sig; render(); return; }
+  S.confirmOdd = null;
   for (const it of d.items) {
     if (it.skip) continue;
     const sets = it.reps.map((v, s) => ({ r: num(v), w: num(it.setW[s]) })).filter(p => p.r != null && p.r >= 0);
@@ -2318,7 +2353,7 @@ async function saveSession(){
   }
   if (!items.length) { toast('Apunta al menos una serie para guardar la sesión'); return; }
   const rec = { date: d.date || todayISO(), session: d.session, items, note: String(d.note || '').trim(), createdAt: Date.now() };
-  if (d.startedAt) { rec.startedAt = d.startedAt; rec.endedAt = Date.now(); }
+  if (d.startedAt) { rec.startedAt = d.startedAt; rec.endedAt = staleDraft(d) ? (d.lastAt || d.startedAt) : Date.now(); }
   const before = computeRecords();
   S.saving = true; render();
   try {
@@ -2555,7 +2590,7 @@ function markDone(i, s){
     const p = prevSet(lastEntry(it.id), s);
     it.reps[s] = fmtNum(p ? p.r : it.min);
   }
-  it.done[s] = true;
+  it.done[s] = true; d.lastAt = Date.now();
   if (!d.startedAt) d.startedAt = Date.now();
   saveDrafts();
   const pr = draftProgress(d);
@@ -2684,8 +2719,8 @@ function markEditDirty(ed){
 }
 function onField(act, ds, val){
   switch (act) {
-    case 'rep': curItem(ds.i).reps[Number(ds.s)] = val; saveDraftsSoon(); break;
-    case 'setw': curItem(ds.i).setW[Number(ds.s)] = val; saveDraftsSoon(); break;
+    case 'rep': curItem(ds.i).reps[Number(ds.s)] = val; S.confirmOdd = null; saveDraftsSoon(); break;
+    case 'setw': curItem(ds.i).setW[Number(ds.s)] = val; S.confirmOdd = null; saveDraftsSoon(); break;
     case 'hole': curItem(ds.i).hole = val; saveDraftsSoon(); break;
     case 'date': curDraft().date = val; saveDraftsSoon(); break;
     case 'note': curDraft().note = val; saveDraftsSoon(); break;
