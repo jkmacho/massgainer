@@ -1407,8 +1407,21 @@ function unlockAudio(){
   try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch (e) {}
   try { beepEl([0, 0.35, 0.7]); beepEl([0]); } catch (e) {}
 }
-function beep(ts = [0, 0.35, 0.7]){
-  if (document.hidden && !(audioCtx && audioCtx.state === 'running')) { try { const a = beepEl(ts); a.currentTime = 0; a.play().catch(() => {}); } catch (e) {} return; }
+/* v20: registro de los avisos (últimos 40, en este móvil) para ver por qué a veces no suenan */
+function logBeep(o){
+  try {
+    const k = 'diarioEric:beepLog', l = JSON.parse(localStorage.getItem(k) || '[]');
+    l.push(Object.assign({ t: Date.now(), hid: document.hidden, ctx: audioCtx ? audioCtx.state : 'no', alive: !!aliveOsc }, o));
+    localStorage.setItem(k, JSON.stringify(l.slice(-40)));
+  } catch (e) {}
+}
+function beep(ts = [0, 0.35, 0.7], what){
+  /* v20: si Web Audio no está en marcha (suspendido tras una llamada, otra app…), el <audio> también con la app delante */
+  if (!(audioCtx && audioCtx.state === 'running')) {
+    try { unlockAudio(); const a = beepEl(ts); a.currentTime = 0; a.play().then(() => { if (what) logBeep({ what, via: 'audio' }); }).catch(e => { if (what) logBeep({ what, via: 'audio', err: String(e && e.name || e) }); }); } catch (e) { if (what) logBeep({ what, via: 'audio', err: String(e) }); }
+    return;
+  }
+  if (what) logBeep({ what, via: 'webaudio' });
   try {
     unlockAudio();
     ts.forEach(t => {
@@ -1465,10 +1478,11 @@ function tick(){
   }
   if (timerId && timerLeft() === 0) {
     clearInterval(timerId); timerId = null;
-    if (Date.now() - timerEnd <= LATE) {
+    const late = Date.now() - timerEnd;
+    if (late <= LATE) {
       try { if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); } catch (e) {}
-      beep();
-    }
+      beep(undefined, { k: 'descanso', late });
+    } else logBeep({ what: { k: 'descanso', late }, via: 'callado (tarde)' });
     keepAwake(false);
     setTimeout(() => { if (!timerId) { timerEnd = 0; paintRest(); } }, 8000);
   }
@@ -2237,10 +2251,20 @@ function checkVersion(){
     if (m && m[1] !== latestVersion) { latestVersion = m[1]; if (S.tab === 'plan' && !(S.edit && S.edit.dirty)) render(); }
   }).catch(() => {});
 }
+function viewBeepLog(){
+  let l = []; try { l = JSON.parse(localStorage.getItem('diarioEric:beepLog') || '[]'); } catch (e) {}
+  if (!l.length) return '';
+  const rows = l.slice(-15).reverse().map(x => {
+    const d = new Date(x.t), w = x.what || {};
+    return '<li>' + d.getDate() + '/' + (d.getMonth() + 1) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' · ' + esc(x.via) + (w.late ? ' · ' + (w.late / 1000).toFixed(1) + ' s tarde' : '') +
+      ' · ' + (x.hid ? 'pantalla oculta' : 'app delante') + ' · audio ' + esc(x.ctx) + (x.alive ? '' : ' · sin zumbido') + (x.err ? ' · <b>error ' + esc(x.err) + '</b>' : '') + '</li>';
+  }).join('');
+  return '<details class="card"><summary class="sub">Registro de avisos del descanso</summary><ul class="small muted" style="padding-left:18px;margin:8px 0">' + rows + '</ul></details>';
+}
 function viewVersion(){
   const newer = latestVersion && latestVersion !== APP_VERSION;
   return (newer ? '<p class="notice warn">Hay una versión nueva (' + esc(latestVersion) + '). Cierra la app del todo y vuelve a abrirla.</p>' : '') +
-    '<p class="small muted" style="text-align:center;margin:18px 0 4px">Diario de fuerza · versión ' + APP_VERSION + (latestVersion && !newer ? ' (la última)' : '') + '</p>';
+    viewBeepLog() + '<p class="small muted" style="text-align:center;margin:18px 0 4px">Diario de fuerza · versión ' + APP_VERSION + (latestVersion && !newer ? ' (la última)' : '') + '</p>';
 }
 function viewCloud(){
   if (store.mode === 'db' && !store.fb) return '';
