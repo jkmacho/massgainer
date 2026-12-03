@@ -506,7 +506,7 @@ const CATALOG = [
     { id:'face_pull', name:'Face pull en polea', kind:'reps', sets:3, min:12, max:15, weight:null, step:1, note:'Cuerda a la altura de la cara, codos altos' },
     { id:'colgado', name:'Colgado de la barra', kind:'time', sets:2, min:15, max:30, weight:0, step:0, note:'Brazos estirados, hombros activos' },
     { id:'j_dominada_goma', name:'Dominada asistida con goma', kind:'reps', sets:3, min:5, max:8, weight:0, step:0, note:'Con 3 × 8, una goma más fina' },
-    { id:'colgado_arriba', name:'Colgado con la barbilla arriba', kind:'time', sets:3, min:5, max:15, weight:0, step:0, note:'Brazos doblados; al cansarse, bajar lo más despacio que pueda' },
+    { id:'colgado_arriba', name:'Colgado con la barbilla arriba', kind:'time', sets:3, min:5, max:15, weight:0, step:0, note:'Brazos doblados; al cansarse, bajar lo más despacio que pueda. Si no aguanta: con goma o puntas de los pies en el banco' },
     { id:'curl', name:'Curl de bíceps', kind:'reps', sets:2, min:10, max:12, weight:3, step:1, note:'' }
   ]},
   { group:'Core y carga', items:[
@@ -549,7 +549,7 @@ const PHASE_CHANGES = {
   },
   3: {
     summary: [
-      'Sentadilla goblet, press inclinado, peso muerto rumano y jalón pasan a 6-10 repeticiones, así que el diario propondrá subir algo de peso.',
+      'Sentadilla goblet, press inclinado, peso muerto y jalón pasan a 6-10 repeticiones, así que el diario propondrá subir algo de peso.',
       'Si tenéis barra y la goblet se le queda corta, añade la sentadilla con barra a mano en esta misma pestaña.'
     ],
     apply(t){
@@ -576,18 +576,18 @@ function delEx(list, id){ const i = idxOf(list, id); if (i >= 0) list.splice(i, 
 const NEXT_CHANGES = {
   1: {
     summary: [
-      'Vuelta tras el verano: sentadilla goblet, press inclinado, remo en banco, peso muerto rumano y jalón a 3 × 10-12.',
+      'Vuelta tras el verano: sentadilla goblet, press inclinado, remo en banco, peso muerto y jalón a 3 × 10-12.',
       'Si con el peso de junio no llega a 10 repeticiones, que baje un poco y vuelva a subir desde ahí.',
       'Salen los saltos al cajón hasta la primavera.'
     ],
     apply(t){ delEx(t.A, 'saltos_cajon'); delEx(t.B, 'saltos_cajon'); setRange(t.A, MAIN_IDS.A.concat(['remo_banco']), 3, 10, 12); setRange(t.B, MAIN_IDS.B, 3, 10, 12); }
   },
   2: {
-    summary: ['Sentadilla goblet, press inclinado, remo en banco, peso muerto rumano y jalón a 3 × 8-12.'],
+    summary: ['Sentadilla goblet, press inclinado, remo en banco, peso muerto y jalón a 3 × 8-12.'],
     apply(t){ setRange(t.A, MAIN_IDS.A.concat(['remo_banco']), 3, 8, 12); setRange(t.B, MAIN_IDS.B, 3, 8, 12); }
   },
   3: {
-    summary: ['Sentadilla goblet, press inclinado, peso muerto rumano y jalón a 3 × 6-10, así que el diario propondrá subir algo de peso.'],
+    summary: ['Sentadilla goblet, press inclinado, peso muerto y jalón a 3 × 6-10, así que el diario propondrá subir algo de peso.'],
     apply(t){ setRange(t.A, MAIN_IDS.A, 3, 6, 10); setRange(t.B, MAIN_IDS.B, 3, 6, 10); }
   },
   4: {
