@@ -564,7 +564,7 @@ function viewMas(){
     item('tab', 'rm', ICON.rm, 'RM', 'Máximo estimado y pesos para 1, 3, 5, 8 y 10 reps') +
     item('tab', 'plan', ICON.plan, 'Ajustes', 'Ficha, plan de cada sesión, fases, material, nube y copias') +
     item('fz-mode', '0', ICON.history, 'Entrenar en lista', 'La pantalla de entrenar de siempre, con todas las series a la vista') +
-    '<a href="../">' + ICON.classic + '<span><b>Volver a la app clásica</b><small>Los mismos datos: se puede cambiar cuando se quiera</small></span></a>' +
+    '<a href="old/">' + ICON.classic + '<span><b>Abrir la app clásica</b><small>La de antes, con los mismos datos, por si hace falta</small></span></a>' +
     '</div>' + viewVersion();
 }
 
